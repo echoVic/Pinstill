@@ -99,6 +99,14 @@ macOS 应用级自检用 `bash work/e2e.sh`，已有本地构建时可加 `--ski
 
 欢迎 Issue 和 PR。提交前请保证 `gofmt -l .` 无输出、`go vet ./...` 和 `go test ./...` 通过；改前端或交互时跑一次 `bash work/e2e.sh --skip-build`。提交信息用 `feat: / fix: / docs: / perf: / test:` 前缀，说明「为什么」。
 
+## 打赏
+
+如果 Pinstill 帮到了你，可以扫码请我喝杯咖啡，金额随意。
+
+<img src="https://pinstill.echovic.com/assets/support/wechat.png" alt="微信收款码" width="200">
+
+打赏为自愿馈赠，不提供任何商品或服务，也不解锁任何功能。
+
 ## 致谢与许可
 
 桌面外壳 [MyGo](https://mygo.egoist.dev/)（Go + 系统 WebView），前端 Vite，图标 Lucide（ISC）。[MIT](LICENSE) © 2026 echovic。
