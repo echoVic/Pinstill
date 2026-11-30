@@ -99,6 +99,14 @@ To run macOS app self-tests, quit Pinstill and run `bash work/e2e.sh`. Add `--sk
 
 Issues and pull requests are welcome. Before submitting, make sure `gofmt -l .` prints nothing, and that `go vet ./...` and `go test ./...` pass; run `bash work/e2e.sh --skip-build` after frontend or interaction changes. Prefix commit messages with `feat: / fix: / docs: / perf: / test:` and explain why, not just what.
 
+## Support
+
+If Pinstill is useful to you, feel free to buy me a coffee — any amount is welcome.
+
+<img src="https://pinstill.echovic.com/assets/support/wechat.png" alt="WeChat Pay QR code" width="200">
+
+Tips are voluntary gifts — they do not buy goods or services and do not unlock any features.
+
 ## Credits and license
 
 The desktop shell uses Go and the system WebView through MyGo. The frontend uses Vite and Lucide icons (ISC). [MyGo](https://mygo.egoist.dev/) · [MIT licence](LICENSE) © 2026 echovic.
