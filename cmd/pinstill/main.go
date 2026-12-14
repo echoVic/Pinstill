@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if app.MaybeRunVisionHelper() {
+		return
+	}
 	// Native tests can delete history and pins. Validate isolation before the
 	// single-instance lock, migration, MyGo initialization, or storage setup.
 	selftest := os.Getenv("PINSTILL_SELFTEST") != ""

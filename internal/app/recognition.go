@@ -149,6 +149,9 @@ func recognizePNG(ctx context.Context, kind, language string, data []byte) (Reco
 	if imagebudget.CheckDimensions(config.Width, config.Height) != nil {
 		return RecognitionResult{}, errors.New("截图尺寸超出识别上限")
 	}
+	if config.Width <= 2 || config.Height <= 2 {
+		return RecognitionResult{}, errors.New("图片尺寸过小，无法识别")
+	}
 	values, err := recognizeWithVision(ctx, kind, recognitionLanguages(language), data)
 	if err != nil {
 		return RecognitionResult{}, err

@@ -32,6 +32,15 @@ func TestRecognizePNGRejectsInvalidImageBeforeVision(t *testing.T) {
 	}
 }
 
+func TestRecognizePNGRejectsTinyImageBeforeVision(t *testing.T) {
+	for _, dims := range [][2]int{{1, 1}, {2, 2}, {2, 40}, {40, 2}} {
+		_, err := recognizePNG(context.Background(), "ocr", "English", gnPNGData(t, dims[0], dims[1]))
+		if err == nil || !strings.Contains(err.Error(), "图片尺寸过小") {
+			t.Fatalf("tiny %dx%d error = %v", dims[0], dims[1], err)
+		}
+	}
+}
+
 func TestRecognitionRejectsMissingOverlayCaller(t *testing.T) {
 	service := &CaptureService{app: &App{capturing: true, overlayCommitted: true, overlayPreviewID: "ready"}}
 	if _, err := service.RecognizeSelection(context.Background(), "ocr", "English", ""); err == nil || err.Error() != "没有可识别的截图选区" {

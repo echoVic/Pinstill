@@ -3,16 +3,187 @@
 package app
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+	"github.com/echoVic/Pinstill/internal/imagebudget"
 )
+
+const (
+	visionHelperArg       = "--pinstill-vision-helper"
+	visionHelperEnv       = "PINSTILL_VISION_HELPER"
+	visionHelperMaxHeader = 8 << 10
+	visionHelperMaxResp   = 4 << 20
+)
+
+type visionHelperRequest struct {
+	Kind      string   `json:"kind"`
+	Languages []string `json:"languages"`
+}
+
+type visionHelperResponse struct {
+	Values []string `json:"values,omitempty"`
+	Error  string   `json:"error,omitempty"`
+}
+
+var visionInProcess = recognizeWithVisionInProcess
+
+// MaybeRunVisionHelper reports whether the current process was launched as an
+// isolated Vision recognition helper and has already completed its work.
+func MaybeRunVisionHelper() bool {
+	if len(os.Args) != 2 || os.Args[1] != visionHelperArg || os.Getenv(visionHelperEnv) != "1" {
+		return false
+	}
+	out := os.NewFile(3, "vision-result")
+	runVisionHelperIO(os.Stdin, out)
+	return true
+}
+
+func runVisionHelperIO(in io.Reader, out io.WriteCloser) {
+	if out != nil {
+		defer out.Close()
+	}
+	writeResponse := func(resp visionHelperResponse) {
+		if out == nil {
+			return
+		}
+		_ = json.NewEncoder(out).Encode(resp)
+	}
+	if in == nil {
+		writeResponse(visionHelperResponse{Error: "无效的识别输入"})
+		return
+	}
+	br := bufio.NewReaderSize(in, visionHelperMaxHeader)
+	headerLine, err := br.ReadSlice('\n')
+	if err != nil {
+		writeResponse(visionHelperResponse{Error: "识别请求头无效"})
+		return
+	}
+	var req visionHelperRequest
+	if err := json.Unmarshal(headerLine, &req); err != nil {
+		writeResponse(visionHelperResponse{Error: "识别请求解析失败"})
+		return
+	}
+	if req.Kind != "ocr" && req.Kind != "qr" {
+		writeResponse(visionHelperResponse{Error: "未知的识别类型"})
+		return
+	}
+	pngBytes, err := io.ReadAll(io.LimitReader(br, imagebudget.MaxEncodedBytes+1))
+	if err != nil {
+		writeResponse(visionHelperResponse{Error: "读取识别图片失败"})
+		return
+	}
+	if len(pngBytes) == 0 {
+		writeResponse(visionHelperResponse{Error: "识别图片为空"})
+		return
+	}
+	if len(pngBytes) > imagebudget.MaxEncodedBytes {
+		writeResponse(visionHelperResponse{Error: "截图 PNG 超过 64 MiB 限制"})
+		return
+	}
+	values, err := visionInProcess(context.Background(), req.Kind, req.Languages, pngBytes)
+	if err != nil {
+		writeResponse(visionHelperResponse{Error: err.Error()})
+		return
+	}
+	writeResponse(visionHelperResponse{Values: values})
+}
+
+func visionHelperChildEnv(environ []string) []string {
+	env := make([]string, 0, len(environ)+1)
+	for _, entry := range environ {
+		key, _, _ := strings.Cut(entry, "=")
+		if key == visionHelperEnv || key == "PINSTILL_SELFTEST" || strings.HasPrefix(key, "PINSTILL_SELFTEST_") {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env, visionHelperEnv+"=1")
+}
+
+func shouldRetryVisionSubprocess(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "异常退出") || strings.Contains(msg, "CRImageReaderError")
+}
+
+func recognizeWithVision(ctx context.Context, kind string, languages []string, data []byte) ([]string, error) {
+	values, err := recognizeWithVisionSubprocess(ctx, kind, languages, data)
+	if err != nil && ctx.Err() == nil && shouldRetryVisionSubprocess(err) {
+		return recognizeWithVisionSubprocess(ctx, kind, languages, data)
+	}
+	return values, err
+}
+
+func recognizeWithVisionSubprocess(ctx context.Context, kind string, languages []string, data []byte) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("无法定位本机识别进程: %w", err)
+	}
+	header, err := json.Marshal(visionHelperRequest{Kind: kind, Languages: languages})
+	if err != nil {
+		return nil, errors.New("无法准备识别请求")
+	}
+	header = append(header, '\n')
+
+	resR, resW, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("无法创建识别通信管道: %w", err)
+	}
+
+	cmd := exec.CommandContext(ctx, exe, visionHelperArg)
+	cmd.Env = visionHelperChildEnv(os.Environ())
+	cmd.Stdin = io.MultiReader(bytes.NewReader(header), bytes.NewReader(data))
+	cmd.ExtraFiles = []*os.File{resW}
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = 2 * time.Second
+
+	if err := cmd.Start(); err != nil {
+		_ = resR.Close()
+		_ = resW.Close()
+		return nil, fmt.Errorf("无法启动本机识别进程: %w", err)
+	}
+	_ = resW.Close()
+	defer resR.Close()
+
+	rawResp, readErr := io.ReadAll(io.LimitReader(resR, visionHelperMaxResp))
+	waitErr := cmd.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if readErr == nil && len(bytes.TrimSpace(rawResp)) > 0 {
+		var resp visionHelperResponse
+		if err := json.Unmarshal(rawResp, &resp); err == nil {
+			if resp.Error != "" {
+				return nil, errors.New(resp.Error)
+			}
+			if waitErr == nil {
+				return resp.Values, nil
+			}
+		}
+	}
+	return nil, errors.New("macOS Vision 识别进程异常退出")
+}
 
 var visionQR = sync.OnceValues(func() (objc.ID, error) {
 	const framework = "/System/Library/Frameworks/Vision.framework/Vision"
@@ -36,7 +207,7 @@ func visionAutorelease() func() {
 	}
 }
 
-func recognizeWithVision(ctx context.Context, kind string, languages []string, data []byte) ([]string, error) {
+func recognizeWithVisionInProcess(ctx context.Context, kind string, languages []string, data []byte) ([]string, error) {
 	qr, err := visionQR()
 	if err != nil {
 		return nil, err
