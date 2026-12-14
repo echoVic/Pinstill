@@ -71,8 +71,9 @@ type Accumulator struct {
 	canvas  *image.RGBA
 	merged  int // rows written into canvas
 	frames  int
-	prev    *image.RGBA
-	overlap int // overlap used for the last frame that appended rows
+	prev        *image.RGBA
+	overlap     int // overlap used for the last frame that appended rows
+	lastWriteAt int
 }
 
 // New returns an empty accumulator. The first frame sets the width.
@@ -101,6 +102,7 @@ func (a *Accumulator) Add(frame *image.RGBA) (int, error) {
 		a.merged = a.canvas.Bounds().Dy()
 		copyRows(a.canvas, 0, frame, a.merged)
 		a.prev = frame
+		a.lastWriteAt = 0
 		a.frames++
 		return 0, nil
 	}
@@ -118,6 +120,7 @@ func (a *Accumulator) Add(frame *image.RGBA) (int, error) {
 	a.canvas = growCanvas(a.canvas, writeAt+writeRows, a.opts.MaxHeight)
 	copyRowsFrom(a.canvas, writeAt, frame, match.nextEnd, writeRows)
 	a.merged = writeAt + writeRows
+	a.lastWriteAt = writeAt
 	a.prev = frame
 	a.overlap = match.overlap
 	a.frames++
@@ -140,6 +143,9 @@ func (a *Accumulator) Result() Result {
 func (a *Accumulator) Size() (height, frames int) {
 	return a.merged, a.frames
 }
+
+// LastWriteAt returns the top canvas row modified by the most recent accepted frame.
+func (a *Accumulator) LastWriteAt() int { return a.lastWriteAt }
 
 // SameAsPrevious reports whether the viewport still shows the last accepted
 // content. Fixed chrome can change while the body stays in place.

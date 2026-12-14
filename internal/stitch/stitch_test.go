@@ -183,3 +183,59 @@ func TestFirstFrameTallerThanMaxHeightIsCapped(t *testing.T) {
 		t.Fatalf("result image height after another frame = %d, want 100", bounds.Dy())
 	}
 }
+
+func TestAccumulatorLastWriteAtTracksAcceptedWrites(t *testing.T) {
+	tall := tallImage(160, 1200)
+	acc := New(Options{})
+
+	if _, err := acc.Add(frame(tall, 0, 400)); err != nil {
+		t.Fatal(err)
+	}
+	if got := acc.LastWriteAt(); got != 0 {
+		t.Fatalf("LastWriteAt after first frame = %d, want 0", got)
+	}
+
+	if _, err := acc.Add(frame(tall, 250, 400)); err != nil {
+		t.Fatal(err)
+	}
+	if got := acc.LastWriteAt(); got != 400 {
+		t.Fatalf("LastWriteAt after second frame = %d, want 400", got)
+	}
+
+	// An unaligned frame must leave LastWriteAt untouched.
+	unrelated := tallImage(160, 400)
+	for i := range unrelated.Pix {
+		unrelated.Pix[i] = 255 - unrelated.Pix[i]
+	}
+	if _, err := acc.Add(unrelated); !errors.Is(err, ErrUnaligned) {
+		t.Fatalf("Add(unrelated) error = %v, want ErrUnaligned", err)
+	}
+	if got := acc.LastWriteAt(); got != 400 {
+		t.Fatalf("LastWriteAt after ErrUnaligned = %d, want 400", got)
+	}
+
+	// Simulate a sticky footer on frame 2 replaced on frame 3.
+	body := tallImage(160, 900)
+	footerAcc := New(Options{})
+	f1 := frame(body, 0, 400)
+	f2 := frame(body, 220, 400)
+	for y := 360; y < 400; y++ {
+		for x := 0; x < 160; x++ {
+			f2.SetRGBA(x, y, color.RGBA{R: 25, G: 25, B: 28, A: 255})
+		}
+	}
+	f3 := frame(body, 400, 400)
+	if _, err := footerAcc.Add(f1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := footerAcc.Add(f2); err != nil {
+		t.Fatal(err)
+	}
+	prevMerged, _ := footerAcc.Size()
+	if _, err := footerAcc.Add(f3); err != nil {
+		t.Fatal(err)
+	}
+	if got := footerAcc.LastWriteAt(); got != prevMerged-40 {
+		t.Fatalf("LastWriteAt after footer rewrite = %d, want %d (prevMerged=%d - 40)", got, prevMerged-40, prevMerged)
+	}
+}

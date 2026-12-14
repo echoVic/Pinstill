@@ -21,11 +21,12 @@ import {
   scrollAccessibilityGranted,
   setScrollAuto,
   setScrollPaused,
+  setScrollPreviewVisible,
   type ScrollProgress,
 } from "./bridge";
 import { flashButtonSuccess, setButtonPending } from "./util";
 
-type ControlAction = "pause" | "mode" | "finish" | "cancel";
+type ControlAction = "preview" | "pause" | "mode" | "finish" | "cancel";
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -44,6 +45,7 @@ const permissionButton =
 
 let auto = false;
 let paused = false;
+let previewVisible = true;
 let accessibilityGranted = false;
 let denied = false;
 let frames = 0;
@@ -104,6 +106,11 @@ function render(): void {
     pauseButton.setAttribute("aria-pressed", String(paused));
     pauseButton.title = paused ? "继续抓帧" : "暂停抓帧";
   }
+  const previewButton = actionButton("preview");
+  if (previewButton) {
+    previewButton.setAttribute("aria-pressed", String(previewVisible));
+    previewButton.title = previewVisible ? "隐藏实时预览" : "显示实时预览";
+  }
   const modeButton = actionButton("mode");
   if (modeButton) {
     modeButton.setAttribute("aria-pressed", String(auto));
@@ -132,6 +139,7 @@ function applyProgress(payload: ScrollProgress): void {
   status = payload.status;
   paused = payload.status === "paused";
   if (typeof payload.auto === "boolean") auto = payload.auto;
+  if (typeof payload.previewVisible === "boolean") previewVisible = payload.previewVisible;
   if (!busy) render();
 }
 
@@ -168,6 +176,7 @@ function applyInit(payload: unknown): boolean {
   accessibilityGranted = Boolean(init?.accessibilityGranted);
   denied = Boolean(init?.autoDenied);
   paused = false;
+  previewVisible = true;
   frames = 0;
   height = 0;
   status = "running";
@@ -188,6 +197,32 @@ onScrollProgress((payload) => {
 // ---------------------------------------------------------------------------
 // Controls
 // ---------------------------------------------------------------------------
+
+async function togglePreview(): Promise<void> {
+  if (busy || !sessionId) return;
+  const sequence = sessionSequence;
+  const next = !previewVisible;
+  const button = actionButton("preview");
+  if (button?.disabled) return;
+  setButtonPending(button, true);
+  try {
+    await setScrollPreviewVisible(sessionId, next);
+    if (sequence !== sessionSequence || busy) return;
+    previewVisible = next;
+    render();
+    if (!hasNative) {
+      showNotice(next ? "浏览器预览 · 已显示实时预览" : "浏览器预览 · 已隐藏实时预览");
+    }
+  } catch (error) {
+    if (sequence !== sessionSequence || busy) return;
+    showNotice(`切换预览失败：${errorMessage(error)}`, "error");
+  } finally {
+    if (sequence === sessionSequence) {
+      setButtonPending(button, false);
+      if (button) button.disabled = busy;
+    }
+  }
+}
 
 async function togglePause(): Promise<void> {
   if (busy || !sessionId) return;
@@ -316,7 +351,8 @@ bar.addEventListener("click", (event) => {
   if (!(target instanceof Element)) return;
   const button = target.closest<HTMLButtonElement>("button[data-scroll-action]");
   if (!button || button.disabled) return;
-  if (button.dataset.scrollAction === "pause") void togglePause();
+  if (button.dataset.scrollAction === "preview") void togglePreview();
+  else if (button.dataset.scrollAction === "pause") void togglePause();
   else if (button.dataset.scrollAction === "mode") void toggleMode();
   else if (button.dataset.scrollAction === "finish") void finish(false);
   else if (button.dataset.scrollAction === "cancel") void finish(true);

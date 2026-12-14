@@ -75,6 +75,11 @@ func (s *CaptureService) SetScrollPaused(sessionID string, paused bool) error {
 	return s.app.setScrollPausedFor(sessionID, paused)
 }
 
+// SetScrollPreviewVisible shows or hides the live scrolling-capture preview window.
+func (s *CaptureService) SetScrollPreviewVisible(sessionID string, visible bool) error {
+	return s.app.setScrollPreviewVisibleFor(sessionID, visible)
+}
+
 // CopyScrollResult puts the stitched long image on the clipboard.
 func (s *CaptureService) CopyScrollResult(id string) error { return s.app.copyScrollResultFor(id) }
 

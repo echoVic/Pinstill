@@ -168,11 +168,15 @@ type ScrollResultPayload struct {
 
 // ScrollProgressPayload reports how a scrolling capture is going.
 type ScrollProgressPayload struct {
-	SessionID string `json:"sessionId"`
-	Frames    int    `json:"frames"`
-	Height    int    `json:"height"`
-	Status    string `json:"status"`
-	Auto      bool   `json:"auto"`
+	SessionID      string `json:"sessionId"`
+	Frames         int    `json:"frames"`
+	Height         int    `json:"height"`
+	Status         string `json:"status"`
+	Auto           bool   `json:"auto"`
+	Width          int    `json:"width,omitempty"`
+	PreviewURL     string `json:"previewUrl,omitempty"`
+	PreviewCropped bool   `json:"previewCropped,omitempty"`
+	PreviewVisible *bool  `json:"previewVisible,omitempty"`
 }
 
 // HistoryCapture is a persisted capture loaded into the editor.

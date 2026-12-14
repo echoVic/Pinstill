@@ -55,6 +55,14 @@ export interface ScrollProgress {
   status: "running" | "paused" | "stalled" | "unaligned" | "max";
   /** Current automatic-scrolling state, when Go reports it. */
   auto?: boolean;
+  /** Total stitched width in image pixels, when preview pixels are ready. */
+  width?: number;
+  /** Live downscaled preview JPEG URL (`shot://.../s/...`). */
+  previewUrl?: string;
+  /** Whether the live preview shows only the latest tail rows. */
+  previewCropped?: boolean;
+  /** Current live preview window visibility. */
+  previewVisible?: boolean;
 }
 
 /** Payload of `scroll:result`: sent to the result preview window (R9). */
@@ -406,6 +414,12 @@ export function setScrollAuto(sessionId: string, enabled: boolean): Promise<void
 export function setScrollPaused(sessionId: string, paused: boolean): Promise<void> {
   if (!hasNative) return Promise.resolve();
   return Capture.setScrollPaused(sessionId, paused);
+}
+
+/** Shows or hides the live scrolling-capture preview window. */
+export function setScrollPreviewVisible(sessionId: string, visible: boolean): Promise<void> {
+  if (!hasNative) return Promise.resolve();
+  return Capture.setScrollPreviewVisible(sessionId, visible);
 }
 
 // ------------------------------------------------- scroll result window (R9)

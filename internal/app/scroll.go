@@ -31,7 +31,7 @@ const (
 	scrollDeltaPixels   = 220
 	scrollAutoIdle      = 2500 * time.Millisecond
 	scrollGapRetries    = 3
-	scrollControlWidth  = 380
+	scrollControlWidth  = 424
 	scrollControlHeight = 64
 )
 
@@ -45,21 +45,39 @@ type scrollSession struct {
 	paused       bool
 	mode         uint64
 	backingScale float64
-	acc          *stitch.Accumulator
-	frames       int
-	height       int
-	status       string
-	stop         chan struct{}
-	done         chan struct{}
-	stopped      bool
-	cancelled    bool
-	finalized    bool
+	acc            *stitch.Accumulator
+	preview        *scrollLivePreview
+	previewHidden  bool
+	previewRev     uint64
+	previewWidth   int
+	previewURL     string
+	previewCropped bool
+	frames         int
+	height         int
+	status         string
+	stop           chan struct{}
+	done           chan struct{}
+	stopped        bool
+	cancelled      bool
+	finalized      bool
 }
 
 func (s *scrollSession) snapshot() (frames, height int, status string, auto bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.frames, s.height, s.status, s.auto
+}
+
+func (s *scrollSession) snapshotProgress() (frames, width, height int, status string, auto bool, previewURL string, previewCropped, previewVisible bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.frames, s.previewWidth, s.height, s.status, s.auto, s.previewURL, s.previewCropped, !s.previewHidden
+}
+
+func (s *scrollSession) isPreviewHidden() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.previewHidden
 }
 
 func (s *scrollSession) setStatus(status string) {
@@ -228,12 +246,12 @@ func (a *App) scrollFrameVisible() bool {
 
 // placeScrollControl puts the control bar next to the capture region, without
 // covering it.
-func (a *App) placeScrollControl(region capture.Rect) {
+func (a *App) placeScrollControl(region capture.Rect) mygo.Rectangle {
 	a.mu.Lock()
 	win := a.control
 	a.mu.Unlock()
 	if win == nil || win.IsDestroyed() {
-		return
+		return mygo.Rectangle{}
 	}
 	width, height := scrollControlWidth, scrollControlHeight
 	display := mygo.Screen.DisplayMatching(mygo.Rectangle{
@@ -268,7 +286,9 @@ func (a *App) placeScrollControl(region capture.Rect) {
 		x = area.X + 16
 		y = area.Y + 16
 	}
-	win.SetBounds(mygo.Rectangle{X: x, Y: y, Width: width, Height: height})
+	bounds := mygo.Rectangle{X: x, Y: y, Width: width, Height: height}
+	win.SetBounds(bounds)
+	return bounds
 }
 
 func regionIntersects(x, y, w, h int, region capture.Rect) bool {
@@ -348,6 +368,7 @@ func (a *App) startScroll(rect Rect, autoScroll bool) error {
 		auto:         effectiveAuto,
 		backingScale: backingScale,
 		acc:          stitch.New(stitch.Options{MaxHeight: scrollMaxHeight}),
+		preview:      &scrollLivePreview{},
 		status:       "running",
 		stop:         make(chan struct{}),
 		done:         make(chan struct{}),
@@ -361,18 +382,25 @@ func (a *App) startScroll(rect Rect, autoScroll bool) error {
 			return
 		}
 		a.scroll = session
+		a.scrollPreviewID = ""
+		a.scrollPreviewJPEG = nil
 		a.captureGeneration++
+		previewWin := a.scrollPreview
 		a.mu.Unlock()
-		a.placeScrollControl(region)
+		controlBounds := a.placeScrollControl(region)
+		a.placeScrollPreview(region, controlBounds)
 		control.ShowInactive()
+		a.showScrollPreview()
 		a.showScrollFrame(region)
-		emitToWindow(a, control, EventScrollInit, ScrollInitPayload{
+		initPayload := ScrollInitPayload{
 			SessionID:            session.id,
 			Rect:                 rect,
 			Auto:                 effectiveAuto,
 			AutoDenied:           autoDenied,
 			AccessibilityGranted: capture.AccessibilityGranted(),
-		})
+		}
+		emitToWindow(a, control, EventScrollInit, initPayload)
+		emitToWindow(a, previewWin, EventScrollInit, initPayload)
 	})
 	if startErr != nil {
 		return startErr
@@ -425,6 +453,12 @@ func (a *App) scrollLoop(session *scrollSession) {
 		status := "running"
 		static := session.acc.SameAsPrevious(img)
 		height, frames := session.acc.Size()
+		var (
+			hasPreview     bool
+			previewWidth   int
+			previewURL     string
+			previewCropped bool
+		)
 		if !static {
 			_, err = session.acc.Add(img)
 			if errors.Is(err, stitch.ErrUnaligned) {
@@ -437,6 +471,26 @@ func (a *App) scrollLoop(session *scrollSession) {
 				moved = moved || frames > 0
 				height, frames = session.acc.Size()
 				gapCount = 0
+				if session.preview == nil {
+					session.preview = &scrollLivePreview{}
+				}
+				res := session.acc.Result()
+				if res.Image != nil {
+					if jpegBytes, cropped, prevErr := session.preview.Update(res.Image, session.acc.LastWriteAt()); prevErr == nil && len(jpegBytes) > 0 && session.id != "" {
+						previewID := "live-" + session.id + ".jpg"
+						a.mu.Lock()
+						if a.scroll == session && !a.quitting {
+							a.scrollPreviewID = previewID
+							a.scrollPreviewJPEG = jpegBytes
+						}
+						a.mu.Unlock()
+						session.previewRev++
+						hasPreview = true
+						previewWidth = res.Image.Bounds().Dx()
+						previewCropped = cropped
+						previewURL = a.shotURL(fmt.Sprintf("/s/%s?v=%d", previewID, session.previewRev))
+					}
+				}
 			}
 			idleSince = time.Time{}
 		} else {
@@ -460,8 +514,13 @@ func (a *App) scrollLoop(session *scrollSession) {
 		if !current {
 			status = session.status
 		}
-		changed := session.frames != frames || session.status != status || session.auto != wasAuto
+		changed := session.frames != frames || session.height != height || session.status != status || session.auto != wasAuto || hasPreview
 		session.frames, session.height, session.status = frames, height, status
+		if hasPreview {
+			session.previewWidth = previewWidth
+			session.previewURL = previewURL
+			session.previewCropped = previewCropped
+		}
 		auto := session.auto
 		session.mu.Unlock()
 		if changed {
@@ -560,6 +619,7 @@ func (a *App) finalizeScroll(session *scrollSession, status string, mode uint64)
 		if control != nil && !control.IsDestroyed() {
 			control.Hide()
 		}
+		a.hideScrollPreview()
 	})
 	res := session.acc.Result()
 	if res.Image == nil || res.Image.Bounds().Dy() < 2 {
@@ -598,29 +658,39 @@ func (a *App) clearScrollSessionOnUI(session *scrollSession) {
 	if control != nil && !control.IsDestroyed() {
 		control.Hide()
 	}
+	a.hideScrollPreview()
 	a.hideScrollFrame()
 	a.mu.Lock()
 	if a.scroll == session {
 		a.scroll = nil
+		a.scrollPreviewID = ""
+		a.scrollPreviewJPEG = nil
 		a.capturing = false
 		a.restoreMainAfterCapture = false
 	}
 	a.mu.Unlock()
 }
 
-// emitScrollProgress sends the session state to the control window.
+// emitScrollProgress sends the session state to the control and preview windows.
 func (a *App) emitScrollProgress(session *scrollSession) {
 	a.mu.Lock()
 	control := a.control
+	preview := a.scrollPreview
 	a.mu.Unlock()
-	frames, height, status, auto := session.snapshot()
-	emitToWindow(a, control, EventScrollProgress, ScrollProgressPayload{
-		SessionID: session.id,
-		Frames:    frames,
-		Height:    height,
-		Status:    status,
-		Auto:      auto,
-	})
+	frames, width, height, status, auto, previewURL, previewCropped, previewVisible := session.snapshotProgress()
+	payload := ScrollProgressPayload{
+		SessionID:      session.id,
+		Frames:         frames,
+		Height:         height,
+		Status:         status,
+		Auto:           auto,
+		Width:          width,
+		PreviewURL:     previewURL,
+		PreviewCropped: previewCropped,
+		PreviewVisible: &previewVisible,
+	}
+	emitToWindow(a, control, EventScrollProgress, payload)
+	emitToWindow(a, preview, EventScrollProgress, payload)
 }
 
 // setScrollAuto switches the running session between auto and manual scrolling.

@@ -255,6 +255,10 @@ export interface ScrollProgressPayload {
   height: number;
   status: string;
   auto: boolean;
+  width?: number;
+  previewUrl?: string;
+  previewCropped?: boolean;
+  previewVisible?: boolean;
 }
 
 /** ScrollResultPayload tells the preview window which long image to show. */
@@ -456,6 +460,8 @@ export const Capture = {
   setScrollAuto: bind<[string, boolean], void>("Capture.SetScrollAuto", (sessionID: string, enabled: boolean) => [sessionID, enabled]),
   /** SetScrollPaused pauses or resumes frame capturing for the running session. */
   setScrollPaused: bind<[string, boolean], void>("Capture.SetScrollPaused", (sessionID: string, paused: boolean) => [sessionID, paused]),
+  /** SetScrollPreviewVisible shows or hides the live scrolling-capture preview window. */
+  setScrollPreviewVisible: bind<[string, boolean], void>("Capture.SetScrollPreviewVisible", (sessionID: string, visible: boolean) => [sessionID, visible]),
   /** SetTranslateAlwaysOnTop toggles whether the standalone translation window stays on top. */
   setTranslateAlwaysOnTop: bind<[boolean], boolean>("Capture.SetTranslateAlwaysOnTop", (pinned: boolean) => [pinned]),
   /**

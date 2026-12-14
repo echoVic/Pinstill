@@ -42,6 +42,7 @@ type App struct {
 	overlay            *mygo.Window
 	control            *mygo.Window
 	scrollFrame        *mygo.Window
+	scrollPreview      *mygo.Window
 	result             *mygo.Window
 	overlayDisplay     mygo.Display
 	overlayRect        mygo.Rectangle
@@ -65,6 +66,8 @@ type App struct {
 	// resultPNG/resultMeta back the scrolling-capture preview window.
 	resultPNG         []byte
 	resultMeta        ScrollResultPayload
+	scrollPreviewID   string
+	scrollPreviewJPEG []byte
 	overlayPreviewID  string
 	overlayPreviewPNG []byte
 	annotationDigest  [32]byte
@@ -155,6 +158,7 @@ func (a *App) Start() {
 	})
 	a.createScrollControl()
 	a.createScrollFrame()
+	a.createScrollPreview()
 	a.setMenu()
 	a.createTray()
 	if errs := a.registerShortcuts(DefaultSettings()); len(errs) > 0 {
@@ -293,12 +297,16 @@ func (a *App) serveSessionPreview(writer http.ResponseWriter, request *http.Requ
 	filename := strings.TrimPrefix(request.URL.Path, "/s/")
 	a.mu.Lock()
 	var data []byte
+	contentType := "image/png"
 	if !a.quitting {
 		switch {
 		case a.overlayPreviewID != "" && filename == a.overlayPreviewID+".png":
 			data = a.overlayPreviewPNG
 		case a.resultMeta.ID != "" && filename == a.resultMeta.ID:
 			data = a.resultPNG
+		case a.scrollPreviewID != "" && filename == a.scrollPreviewID:
+			data = a.scrollPreviewJPEG
+			contentType = "image/jpeg"
 		}
 	}
 	a.mu.Unlock()
@@ -307,7 +315,7 @@ func (a *App) serveSessionPreview(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("Content-Type", "image/png")
+	writer.Header().Set("Content-Type", contentType)
 	http.ServeContent(writer, request, filename, time.Time{}, bytes.NewReader(data))
 }
 

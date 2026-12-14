@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -223,6 +224,8 @@ func (a *App) runSelfTest(mode string) {
 			a.selftestScrollManual()
 		case "scrollshot":
 			a.selftestScrollShot()
+		case "translateocr":
+			a.selftestTranslateOCR()
 		case "quit":
 			a.selftestQuit()
 		case "flow":
@@ -1359,7 +1362,9 @@ func (a *App) selftestScroll() {
 	time.Sleep(500 * time.Millisecond)
 	frameVisible := a.scrollFrameVisible()
 	frameW, frameH := a.scrollFrameSize()
+	previewVisible := a.scrollPreviewVisible()
 	fmt.Printf("SELFTEST scroll: frame_visible=%v frame_size=%dx%d\n", frameVisible, frameW, frameH)
+	fmt.Printf("SELFTEST scroll: preview_visible=%v\n", previewVisible)
 	if !accessibility || !capture.ScrollSupported() {
 		a.selftestFinishManualScroll()
 	}
@@ -1397,7 +1402,8 @@ func (a *App) selftestScroll() {
 	fmt.Printf("SELFTEST scroll: closed_after_copy=%v\n", !stillOpen)
 	selftestRequire(!stillOpen, "scroll copy did not close result")
 	fmt.Printf("SELFTEST scroll: frame_hidden=%v\n", !a.scrollFrameVisible())
-	if !frameVisible || frameW != 524 || frameH != 424 || a.scrollFrameVisible() {
+	fmt.Printf("SELFTEST scroll: preview_hidden=%v\n", !a.scrollPreviewVisible())
+	if !frameVisible || frameW != 524 || frameH != 424 || a.scrollFrameVisible() || !previewVisible || a.scrollPreviewVisible() {
 		selftestFail("SELFTEST scroll: checks=FAILED\n")
 	}
 	selftestExit(0)
@@ -1419,7 +1425,9 @@ func (a *App) selftestScrollManual() {
 	time.Sleep(500 * time.Millisecond)
 	frameVisible := a.scrollFrameVisible()
 	frameW, frameH := a.scrollFrameSize()
+	previewVisible := a.scrollPreviewVisible()
 	fmt.Printf("SELFTEST scrollmanual: frame_visible=%v frame_size=%dx%d\n", frameVisible, frameW, frameH)
+	fmt.Printf("SELFTEST scrollmanual: preview_visible=%v\n", previewVisible)
 	a.selftestFinishManualScroll()
 	deadline := time.Now().Add(25 * time.Second)
 	var win *mygo.Window
@@ -1442,8 +1450,10 @@ func (a *App) selftestScrollManual() {
 		selftestFail("SELFTEST scrollmanual: checks=FAILED\n")
 	}
 	frameHidden := !a.scrollFrameVisible()
+	previewHidden := !a.scrollPreviewVisible()
 	fmt.Printf("SELFTEST scrollmanual: frame_hidden=%v\n", frameHidden)
-	if !frameVisible || frameW != 524 || frameH != 424 || !frameHidden {
+	fmt.Printf("SELFTEST scrollmanual: preview_hidden=%v\n", previewHidden)
+	if !frameVisible || frameW != 524 || frameH != 424 || !frameHidden || !previewVisible || !previewHidden {
 		selftestFail("SELFTEST scrollmanual: checks=FAILED\n")
 	}
 	selftestExit(0)
@@ -1453,11 +1463,43 @@ func (a *App) selftestFinishManualScroll() {
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		a.mu.Lock()
-		session, control, result := a.scroll, a.control, a.result
+		session, control, preview, result := a.scroll, a.control, a.scrollPreview, a.result
 		a.mu.Unlock()
 		selftestRequire(session != nil && control != nil && result == nil, "manual session ended before Finish")
 		frames, _, status, auto := session.snapshot()
 		if frames > 1 && status == "stalled" && !auto {
+			if preview != nil {
+				raw := selftestValue(preview.Page().Eval(`(() => {
+					const stage = document.getElementById('previewStage');
+					const empty = document.getElementById('previewEmpty');
+					const frames = document.getElementById('previewFrames')?.textContent ?? '';
+					const dims = document.getElementById('previewDims')?.textContent ?? '';
+					const imgA = document.getElementById('previewImageA');
+					const imgB = document.getElementById('previewImageB');
+					const loaded = [imgA, imgB].some(img => img && !img.classList.contains('is-staging') && img.complete && img.naturalWidth > 0);
+					return JSON.stringify({
+						rendered: Boolean(stage && !stage.hidden && empty && empty.hidden && loaded),
+						frames,
+						dims,
+					});
+				})()`))
+				rawStr, _ := raw.(string)
+				if rawStr == "" {
+					time.Sleep(150 * time.Millisecond)
+					continue
+				}
+				var state struct {
+					Rendered bool   `json:"rendered"`
+					Frames   string `json:"frames"`
+					Dims     string `json:"dims"`
+				}
+				selftestCheckError(json.Unmarshal([]byte(rawStr), &state))
+				if !state.Rendered {
+					time.Sleep(150 * time.Millisecond)
+					continue
+				}
+				fmt.Printf("SELFTEST scrollmanual: preview_rendered=%v preview_frames=%s preview_dims=%s\n", state.Rendered, state.Frames, state.Dims)
+			}
 			clicked := selftestValue(control.Page().Eval(`(() => {
 				const button = document.querySelector('[data-scroll-action="finish"]');
 				if (!button || button.disabled) return false;

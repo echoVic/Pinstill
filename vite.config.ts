@@ -24,6 +24,7 @@ export default defineConfig({
         pin: page("pin.html"),
         pins: page("pins.html"),
         scroll: page("scroll.html"),
+        scrollPreview: page("scroll-preview.html"),
         frame: page("frame.html"),
         result: page("result.html"),
         line: page("line.html"),
